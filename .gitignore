@@ -9,3 +9,6 @@ dados/dataset_original.jsonl
 dados/dataset_antes_correcao.jsonl
 dados/revisao_dataset.csv
 estados_*/
+camadas_*/
+scripts/_sanitizar_publico.py
+scripts/corrigir_*.py

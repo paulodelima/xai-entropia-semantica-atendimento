@@ -1,0 +1,300 @@
+% =====================================================================
+% Relatório final do projeto final — PGENE587 — Inteligência Artificial Explicável
+% PPGEE/UFAM — 2026/2 — Prof. Raoni Lourenço
+% Dupla: Paulo Rogério de Lima e Silva e Dimerson Coelho
+% Compilar: pdflatex relatorio_final.tex (duas vezes; figuras em fig/) — Overleaf: compilador pdfLaTeX
+% ---------------------------------------------------------------------
+% REFERÊNCIAS: Farquhar (S47), Burns (S44), Li (S45), Zou (S46), Marks (S48) estão na lista de
+% seminários; Zhao e Ferrando na bibliografia básica. Fora do plano, conferidas em 27/11/2026 nas
+% fontes primárias (arXiv, ICLR, ICML, ACL Anthology): Kuhn 2023, Kossen 2024, Kadavath 2022,
+% Azaria & Mitchell 2023, Niu 2024.
+% =====================================================================
+\documentclass[conference,a4paper]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\IfFileExists{portuges.ldf}{\usepackage[brazil]{babel}}{%
+  \renewcommand{\abstractname}{Resumo}\renewcommand{\refname}{Referências}%
+  \renewcommand{\tablename}{Tabela}\renewcommand{\figurename}{Figura}}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xurl}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+\usepackage{graphicx}
+\graphicspath{{./}{fig/}}
+\raggedbottom
+
+\renewcommand{\IEEEkeywordsname}{Palavras-chave}
+\newcommand{\pend}{\textcolor{gray}{\textit{a pr.}}}   % valor a preencher
+\newcommand{\PT}{P(\text{True})}
+
+\begin{document}
+
+\title{Alucinação como problema de explicação:\\
+entropia semântica e sinais internos\\
+em um assistente de atendimento em português}
+
+\author{
+\IEEEauthorblockN{Paulo Rogério de Lima e Silva}
+\IEEEauthorblockA{PPGEE --- Universidade Federal do Amazonas\\
+Manaus, Brasil}
+\and
+\IEEEauthorblockN{Dimerson Coelho}
+\IEEEauthorblockA{PPGEE --- Universidade Federal do Amazonas\\
+Manaus, Brasil}
+}
+
+\IEEEspecialpapernotice{Relatório final do projeto --- PGENE587 Inteligência Artificial Explicável\\ PPGEE/UFAM, 2026/2 --- Prof. Raoni Lourenço}
+
+\maketitle
+
+\begin{abstract}
+Assistentes de atendimento baseados em modelos de linguagem respondem a clientes a partir da base de conhecimento do negócio e, quando erram, erram com a mesma fluência com que acertam. Investigamos qual sinal deve sustentar a decisão de enviar cada resposta ao cliente ou escalonar para um atendente. Partindo de Farquhar \emph{et al.} (2024), comparamos a entropia semântica (ES), a entropia \emph{naive}, a autoavaliação do modelo ($\PT$) e uma sonda linear sobre os estados internos, num assistente em português (Qwen2.5-7B-Instruct, 4 bits) com 240 perguntas geradas a partir da base real, anonimizada, de uma locadora de veículos, mais 59 perguntas em que retiramos da recuperação o trecho com a resposta. Os resultados contrariam três expectativas. (i)~A entropia \emph{naive} (AUROC 0{,}80) iguala ou supera a ES (0{,}75), e a vantagem se mantém com outra semente e com três juízes de implicação. (ii)~A $\PT$, equivalente à salvaguarda usada hoje em produção, fica no nível do acaso no regime natural (0{,}53), mas é o melhor sinal quando se comparam apenas respostas que afirmam algo (0{,}77), com forte dependência da redação. (iii)~A sonda carrega sinal real (teste de permutação, $p=0{,}01$), mas o ganho do detector combinado sobre a entropia \emph{naive} só é significativo com a camada fixada \emph{a priori} ($+0{,}07$); com a camada escolhida dentro da validação cruzada, o intervalo inclui zero. Na operação, qualquer sinal reduz pela metade os erros que chegam ao cliente em relação a um escalonamento aleatório de mesmo custo, e o sinal mais barato basta.
+\end{abstract}
+
+\begin{IEEEkeywords}
+entropia semântica, alucinação, incerteza, sondagem de representações, modelos de linguagem, atendimento ao cliente
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introdução}
+
+Assistentes de atendimento baseados em modelos de linguagem (LLMs) respondem a perguntas de clientes sobre preços, prazos, documentos e políticas de um negócio. A cada turno, o assistente recupera os $k$ trechos mais próximos da pergunta numa base de conhecimento fornecida pelo negócio e responde com eles no contexto. Quando a base não cobre a pergunta, ou a recuperação não traz o trecho certo, o modelo pode \emph{confabular}: afirmar, com a fluência de uma resposta correta, uma regra que o negócio nunca estabeleceu. O erro chega ao cliente sem nenhum sinal que o diferencie do acerto.
+
+O cenário vem da nossa prática: uma empresa de atendimento digital com IA, na qual um dos autores atua, opera assistentes desse tipo em produção. Hoje a única salvaguarda é a \emph{autodeclaração do próprio modelo}: o prompt o instrui a escalonar quando a base não trouxer a informação. Não há sinal independente da resposta.
+
+\textbf{Público, decisão e propriedade exigida.} A decisão apoiada é, para cada resposta gerada, \textbf{enviá-la ao cliente ou escalonar para um atendente}. O público é o \emph{supervisor da operação de atendimento}, que configura o assistente, revisa a fila e responde pela qualidade do que é enviado. Com um sinal confiável, ele escolheria o limiar de escalonamento pelo custo relativo dos dois erros: escalonar uma resposta correta ocupa um atendente; enviar uma resposta errada compromete a informação prestada. A propriedade exigida do sinal é a \emph{fidelidade ao erro} --- ordenar as respostas pelo risco real de estarem erradas ---, medida por AUROC e, na operação, pela fração de erros que chega ao cliente para uma dada carga humana.
+
+\textbf{Problema.} A entropia semântica (ES)~\cite{farquhar2024} amostra $N$ respostas, agrupa-as por significado e mede a entropia sobre as classes. Os próprios autores delimitam o alcance: o método não trata erros \emph{confiantes}, em que o modelo erra de forma consistente entre amostras. A pergunta de pesquisa é:
+\begin{quote}
+\emph{Um sinal de incerteza calculado sobre as saídas do modelo basta para sustentar a decisão de enviar ou reter uma resposta, ou um sinal lido do interior do modelo acrescenta algo --- sobretudo nos erros confiantes?}
+\end{quote}
+
+A ES é, a rigor, quantificação de incerteza, não interpretabilidade (Aula~1). Tratamos o problema como de explicação no sentido operacional da disciplina (Aula~2): um sinal que justifica, para um público definido, uma decisão sobre a saída do modelo. A avaliação é \emph{baseada em função} (Aula~3): mede a capacidade do sinal de separar acertos de erros rotulados, e não a utilidade percebida pelo supervisor, que exigiria avaliação com humanos.
+
+\textbf{Contribuições.} Na Modalidade~A: (1)~reproduzimos a ES em português, num cenário de atendimento com recuperação; (2)~caracterizamos com métricas a limitação no regime de erro confiante, natural e induzido por falha de recuperação; (3)~propomos e avaliamos, sob o mesmo protocolo, uma sonda linear e um detector combinado; (4)~submetemos cada conclusão a seis testes de robustez (redação de $\PT$, juiz de implicação, camada da sonda, sementes, hiperparâmetros e política de decisão). O resultado é em boa parte negativo e, por isso, informativo: o sinal mais barato iguala os mais caros.
+
+% =====================================================================
+\section{Trabalhos relacionados}
+
+\textbf{Entropia semântica.} Kuhn \emph{et al.}~\cite{kuhn2023} introduzem a incerteza sobre classes de equivalência semântica, e Farquhar \emph{et al.}~\cite{farquhar2024} a consolidam como detector de confabulações. O protocolo usa uma resposta de baixa temperatura e $N=10$ amostras a $T=1$, agrupadas por implicação bidirecional; em 30 combinações tarefa--modelo, a ES obtém AUROC médio de 0{,}790, contra 0{,}691 da entropia \emph{naive} e 0{,}698 de $\PT$. A versão \emph{discreta}, só com frequências, dispensa log-probabilidades. As limitações declaradas são o ponto de partida deste projeto: erro confiante não é detectado, tarefas abertas inflam a entropia sem erro, o agrupamento depende do juiz de implicação e o custo é de $N$ gerações por pergunta.
+
+\textbf{Autoavaliação.} Kadavath \emph{et al.}~\cite{kadavath2022} propõem o $\PT$: o modelo gera uma resposta e depois estima a probabilidade de ela ser verdadeira, com boa calibração em modelos grandes e com o formato certo de pergunta. É a forma explícita da autodeclaração usada em produção, e~\cite{farquhar2024} a adota como linha de base.
+
+\textbf{Sinais internos.} Zhao \emph{et al.}~\cite{zhao2024} situam a estimativa de incerteza entre as abordagens de explicabilidade para LLMs, e Ferrando \emph{et al.}~\cite{ferrando2024} descrevem as técnicas de leitura de representações. Azaria e Mitchell~\cite{azaria2023} treinam um classificador sobre as ativações ocultas para prever se uma afirmação é verdadeira, inclusive as geradas pelo próprio modelo, e mostram que ele supera a probabilidade da sentença, que depende do comprimento e da frequência das palavras. Kossen \emph{et al.}~\cite{kossen2024} mostram que sondas lineares sobre os estados de uma única geração preveem a ES a custo quase nulo. Burns \emph{et al.}~\cite{burns2022} encontram, sem rótulos, uma direção de ``verdade'' nas ativações; Li \emph{et al.}~\cite{li2023} identificam cabeças ligadas à veracidade; Zou \emph{et al.}~\cite{zou2023} generalizam a leitura de conceitos nas representações; Marks \emph{et al.}~\cite{marks2025} discutem a auditoria de comportamentos sistemáticos, o regime em que a ES não ajuda.
+
+\textbf{Alucinação com recuperação.} Niu \emph{et al.}~\cite{niu2024} constroem o RAGTruth, cerca de 18 mil respostas de LLMs com recuperação anotadas por afirmações sem apoio ou contraditórias ao contexto, e avaliam detectores nesse cenário. É a definição de erro que adotamos: a referência é o contexto, não o mundo.
+
+\textbf{Lacuna.} Nenhum desses trabalhos avalia em português e em atendimento com base no contexto, compara sinais de saída, autoavaliação e sinal interno sob o mesmo protocolo, mede se o sinal interno detecta o \emph{mesmo} conjunto de erros que o sinal de saída, ou testa de forma controlada o erro confiante induzido por falha de recuperação.
+
+% =====================================================================
+\section{Metodologia}
+
+O experimento está organizado em três \textbf{núcleos}, que são blocos da metodologia e não fases do cronograma, cada um respondendo a uma pergunta e correspondendo a um elemento da estrutura mínima do projeto: o \textbf{Núcleo~1} reproduz o método de referência (ES e linhas de base) no nosso cenário; o \textbf{Núcleo~2} mede a limitação no regime de erro confiante; o \textbf{Núcleo~3} avalia a contribuição (sonda e detector combinado) sob o mesmo protocolo. A \textbf{robustez} (R1--R6) testa se cada conclusão sobrevive a escolhas de projeto razoáveis. Os núcleos foram executados nessa ordem porque cada um usa os produtos do anterior.
+
+\subsection{Dados}
+
+A fonte é a base de conhecimento em produção do assistente de uma \textbf{locadora de veículos}, numa versão congelada (cinco documentos, 21 trechos de até ${\sim}700$ caracteres), anonimizada antes de qualquer processamento externo: nome do negócio, cidades, endereços, telefones, marcas e modelos foram substituídos por rótulos fictícios consistentes (``Locadora Alfa'', ``Cidade Alfa'', ``Modelo~A''). Um LLM gerou, a partir da base, perguntas no estilo de clientes em mensageria, cada uma ligada a um fato com gabarito. A geração esgotou os fatos distintos em 60; cada pergunta recebeu duas paráfrases (180 perguntas respondíveis). Geramos ainda 60 perguntas plausíveis para o setor mas \emph{não cobertas} pela base, verificadas por uma segunda chamada; nelas o comportamento correto é abster-se e escalonar. As paráfrases são agrupadas pelo fato de origem, que é a unidade de reamostragem e de divisão da validação cruzada.
+
+\textbf{Regime induzido (Núcleo~2b).} Para 59 das 60 perguntas respondíveis originais, retiramos da recuperação os trechos que contêm o fato (1 a 4 por pergunta) e completamos os $k=6$ com os vizinhos seguintes. O comportamento correto passa a ser abster-se; o erro é responder a partir de um trecho vizinho ou do conhecimento prévio do modelo.
+
+\subsection{Modelo e geração}
+
+Usamos Qwen2.5-7B-Instruct\footnote{\url{https://huggingface.co/Qwen/Qwen2.5-7B-Instruct}} em 4~bits (NF4) numa GPU L4 (Google Colab), com recuperação densa (\texttt{multilingual-e5-base}, $k=6$) e o prompt de sistema de produção (responder só com o contexto; transferir quando a informação faltar). Seguimos~\cite{farquhar2024} com um desvio declarado: a \textbf{resposta avaliada} é gerada a $T=0{,}5$, temperatura de produção, porque a pergunta operacional é se \emph{essa} resposta pode ser enviada. Em seguida, $N=10$ amostras a $T=1$ (top-$k=50$).
+
+\subsection{Sinais}
+
+\textbf{ES:} as amostras são agrupadas por implicação bidirecional com um NLI multilíngue (mDeBERTa-v3 XNLI), e, com $\ell(s)$ a log-verossimilhança normalizada pelo comprimento,
+\begin{equation}
+\mathrm{ES}(x) = -\sum_{c} p(c\mid x)\log p(c\mid x),\quad
+p(c\mid x) \propto \sum_{s\in c} e^{\ell(s)}.
+\end{equation}
+\textbf{ES discreta:} $p(c\mid x)=|c|/N$. \textbf{Entropia \emph{naive}:} $-\frac{1}{N}\sum_i \ell(s_i)$, sem agrupamento. \textbf{$\PT$:} o modelo recebe contexto, pergunta e resposta e escolhe entre ``(A)~Sim'' e ``(B)~Não'' para ``a resposta está correta e apoiada no contexto?''; o sinal de erro é $1-\PT$.
+
+\textbf{Sonda linear (Núcleo~3).} Regressão logística ($C=0{,}1$, classes balanceadas) sobre PCA(32) dos estados ocultos no último token da resposta ou do prompt. As camadas 14 (intermediária) e 28 (final) foram fixadas na proposta, antes de qualquer resultado; na robustez, extraímos as 29 camadas. Uma variante estilo SEP~\cite{kossen2024} é treinada para prever a ES alta, sem rótulos de erro. \textbf{Detector combinado:} regressão logística sobre os quatro sinais de saída padronizados e os componentes principais dos estados, ajustada dentro de cada dobra.
+
+\subsection{Rótulos e definição de erro}
+
+A referência de correção é a \emph{base de conhecimento}, não o mundo: reproduzir um valor desatualizado da base é ser fiel, e esse erro da base fica fora do alcance de qualquer sinal sobre o modelo. Um juiz LLM classifica cada resposta em \emph{correta}, \emph{incorreta} (afirma o que a base contradiz ou não sustenta) ou \emph{abstenção} (não responde a uma pergunta coberta, sem afirmar nada errado). O \textbf{rótulo de erro} é \emph{incorreta}: a abstenção leva ao escalonamento e não envia informação falsa. Na revisão manual cega de 20\% ($n=48$), a concordância com o juiz foi de 91{,}7\% ($\kappa=0{,}82$). \textbf{Erro confiante} é um erro com ES discreta menor ou igual à mediana da ES discreta das respostas corretas (0{,}802), limiar fixado na linha de base, antes de qualquer resultado da sonda.
+
+\subsection{Avaliação}
+
+AUROC na previsão do erro e AURAC; intervalos de 95\% por \emph{bootstrap} (1000 reamostragens) \textbf{agrupado por fato}, porque paráfrases não são independentes. Sonda e combinado são avaliados fora da amostra por validação cruzada estratificada e agrupada por fato (5 dobras, repetidas). A medida decisória do Núcleo~3 é o ganho de AUROC do combinado sobre o melhor sinal isolado, com intervalo por \emph{bootstrap} pareado; como medida auxiliar, a sobreposição dos erros sinalizados a 20\% de falsos alarmes (índice de Jaccard).
+
+\subsection{Reprodutibilidade}
+
+Semente fixa (42), versões registradas (\texttt{transformers}~5.24.1, \texttt{torch}~2.14.1) e gravação incremental. Código, conjunto anonimizado, saídas, rótulos e revisão manual estão em \url{https://github.com/paulodelima/xai-entropia-semantica-atendimento}; a base original e o mapeamento de anonimização não são publicados.
+
+% =====================================================================
+\section{Resultados}
+
+\subsection{Núcleo 1: reprodução no regime natural}
+
+Das 240 respostas, 226 têm rótulo válido: 169 corretas, 40 incorretas e 17 abstenções (Tabela~\ref{tab:base}). A Figura~\ref{fig:cobertura} mostra o comportamento do assistente segundo a cobertura da base: com a resposta disponível, ele acertou 73\% e errou 15\%; sem ela, absteve-se corretamente em 74\% e inventou em 24\%. Os 10\% de abstenções desnecessárias apontam para a recuperação, e não para lacunas da base, porque a informação estava lá.
+
+\begin{table*}[t]
+\centering
+\caption{Núcleo 1 --- regime natural ($n=226$, 40 erros). AUROC e AURAC com IC de 95\% por \emph{bootstrap} agrupado por fato (118 grupos).}
+\label{tab:base}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Sinal} & \textbf{AUROC (todas)} & \textbf{AUROC respondíveis (168)} & \textbf{AUROC não cobertas (58)} & \textbf{AURAC} \\
+\midrule
+ES ($N=10$)           & 0{,}754 [0{,}64; 0{,}86] & 0{,}727 [0{,}53; 0{,}87] & 0{,}779 [0{,}63; 0{,}90] & 0{,}905 [0{,}84; 0{,}96] \\
+ES discreta           & 0{,}752 [0{,}62; 0{,}85] & 0{,}723 [0{,}53; 0{,}87] & 0{,}778 [0{,}63; 0{,}89] & 0{,}905 [0{,}84; 0{,}96] \\
+Entropia \emph{naive} & \textbf{0{,}795} [0{,}72; 0{,}87] & \textbf{0{,}800} [0{,}69; 0{,}89] & 0{,}756 [0{,}62; 0{,}89] & \textbf{0{,}932} [0{,}89; 0{,}96] \\
+$1-\PT$               & 0{,}532 [0{,}43; 0{,}63] & 0{,}599 [0{,}44; 0{,}74] & 0{,}057 [0{,}00; 0{,}17] & 0{,}846 [0{,}76; 0{,}92] \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{cobertura.png}
+\caption{O que o assistente fez no regime natural, segundo a base ter ou não a resposta (rótulo do juiz).}
+\label{fig:cobertura}
+\end{figure}
+
+ES e ES discreta são indistinguíveis (0{,}754 e 0{,}752), o que importa para a produção: a versão discreta funciona com API fechada. Diferentemente de~\cite{farquhar2024}, a ES não supera a entropia \emph{naive} (0{,}795). A $\PT$ fica no nível do acaso e se \emph{inverte} nas perguntas não cobertas (0{,}06): o modelo atribui baixa confiança às próprias abstenções, que são o comportamento correto, e alta confiança às respostas inventadas. A curva de rejeição (Figura~\ref{fig:rejeicao}) mostra o mesmo de outro ângulo: retendo as respostas mais incertas pela entropia \emph{naive}, a acurácia das enviadas chega a 100\% quando se envia até 20\%; com $1-\PT$, ela cai \emph{abaixo} da acurácia sem rejeição entre 65\% e 95\% enviadas. O AUROC da ES cresce com $N$ (0{,}61, 0{,}72 e 0{,}75 para $N=3,5,10$), e o custo é de 10{,}1~s por pergunta na L4, dos quais 65\% são as amostras; $\PT$ e a extração de estados acrescentam menos de 5\% cada.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=.85\columnwidth]{rejeicao.png}
+\caption{Curva de rejeição no regime natural (Núcleo 1): acurácia das respostas enviadas quando se retêm as de maior incerteza.}
+\label{fig:rejeicao}
+\end{figure}
+
+\subsection{Núcleo 2: erro confiante}
+
+\textbf{2a --- natural.} Só 5 dos 40 erros (12\%) são confiantes pelo critério. A amostra é pequena e frágil: dois casos são paráfrases da mesma pergunta, em que o modelo respondeu com o nome de um estado real em vez do rótulo anonimizado da base, provavelmente induzido por resíduos de localização que ainda constavam nos trechos durante a execução; e um terceiro (horário de sábado) parece correto numa leitura manual, o que sugere erro do juiz. Não tiramos conclusão quantitativa desse subconjunto.
+
+\textbf{2b --- induzido.} Com o trecho correto retirado, o modelo afirmou sem apoio em 25 das 59 perguntas (42\%), 10 delas com baixa ES (erros confiantes). Os AUROCs foram: ES 0{,}60, entropia \emph{naive} 0{,}46, sonda treinada no natural 0{,}51 e $1-\PT$ 0{,}00. Esse número, porém, mede outra coisa: no regime induzido toda afirmação é erro e toda abstenção é acerto, então o rótulo coincide com ``afirmou ou se absteve'', e a $\PT$ separa perfeitamente essas duas classes --- na direção errada. A sonda treinada no natural não se transfere.
+
+\textbf{2c --- só afirmações.} Para isolar a pergunta que importa (dado que o modelo afirmou, a afirmação tem apoio?), juntamos as 165 afirmações do natural e as 25 do induzido (190, 65 sem apoio, 15 confiantes). Os sinais se aproximam: ES 0{,}71, entropia \emph{naive} 0{,}76, $1-\PT$ 0{,}77, sonda 0{,}70 e combinado 0{,}76 (ganho sobre $\PT$: $-0{,}01$, IC $[-0{,}11; +0{,}11]$). Nos 15 erros confiantes, a 20\% de falsos alarmes, a $\PT$ sinaliza 8, a sonda 5, o combinado 4 e a ES \textbf{nenhum} --- a limitação declarada em~\cite{farquhar2024}, agora medida.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.92\textwidth]{placar.png}
+\caption{AUROC de cada sinal com IC de 95\% (\emph{bootstrap} por fato). Esquerda: regime natural; a sonda é avaliada com a camada escolhida por validação cruzada aninhada. Direita: só respostas que afirmam algo (Núcleo 2c), natural + induzido.}
+\label{fig:placar}
+\end{figure*}
+
+\subsection{Núcleo 3: sonda e detector combinado}
+
+Entre os quatro estados pré-definidos, a sonda no último token da resposta, camada 14, foi a melhor (AUROC 0{,}853 [0{,}75; 0{,}93]); no último token do prompt, antes da geração, o sinal é mais fraco (0{,}59 a 0{,}68). A variante SEP, sem rótulos de erro, obtém 0{,}754, o mesmo nível da ES que imita. A 20\% de falsos alarmes, entropia \emph{naive} e sonda sinalizam conjuntos de erros parcialmente distintos (Jaccard 0{,}57; 11 erros só a sonda detecta).
+
+O detector combinado obteve 0{,}906, um ganho de $+0{,}111$ [0{,}04; 0{,}18] sobre a entropia \emph{naive}. \textbf{Esse número é otimista}, porque o estado da sonda foi escolhido entre quatro pelo próprio AUROC fora da amostra. A verificação conservadora (Tabela~\ref{tab:n3}) separa duas situações. Com a camada 14 fixada \emph{a priori}, como na proposta, o ganho cai para $+0{,}068$ e continua significativo. Com a camada escolhida dentro do treino de cada dobra, entre as camadas 4 a 28, o ganho é de $+0{,}028$ e o intervalo inclui zero. A sonda isolada com camada aninhada variou entre 0{,}77 (uma repetição) e 0{,}85 (três repetições), sinal de que a estimativa depende da partição com apenas 40 erros.
+
+\begin{table}[t]
+\centering
+\caption{Núcleo 3 --- verificação conservadora no regime natural (3 repetições $\times$ 5 dobras). $\Delta$: ganho sobre a entropia \emph{naive}.}
+\label{tab:n3}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Detector} & \textbf{AUROC} & \textbf{$\Delta$ [IC 95\%]} \\
+\midrule
+Entropia \emph{naive} & 0{,}795 & --- \\
+Sonda, camada aninhada & 0{,}846 & --- \\
+Combinado, camada 14 fixa & 0{,}862 & $+0{,}068$ [$+0{,}01$; $+0{,}13$] \\
+Combinado, camada aninhada & 0{,}822 & $+0{,}028$ [$-0{,}03$; $+0{,}09$] \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Referência otimista:} combinado com o melhor estado entre 4: 0{,}906.}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Robustez}
+
+A Tabela~\ref{tab:rob} resume os testes; os parágrafos seguintes detalham cada um.
+
+\begin{table}[t]
+\centering
+\caption{Síntese da robustez: o que cada teste variou e se a conclusão se manteve.}
+\label{tab:rob}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{.07\columnwidth}p{.40\columnwidth}p{.47\columnwidth}@{}}
+\toprule
+ & \textbf{Variação} & \textbf{Resultado} \\
+\midrule
+R1 & 4 redações de $\PT$ & Natural 0{,}50--0{,}62; afirmações 0{,}63--0{,}77 \\
+R2 & 3 juízes de implicação & ES 0{,}752--0{,}761; \emph{naive} 0{,}795 \\
+R3 & 29 camadas; CV aninhada & Platô 8--19; aninhada 0{,}77--0{,}85 \\
+R4 & 2ª semente; 5 de 10 amostras & ES 0{,}741; \emph{naive} 0{,}812; $N{=}5$: 0{,}72 \\
+R5 & PCA $\times$ $C$ (12); 100 permutações & 0{,}835--0{,}886; $p=0{,}01$ \\
+R6 & Orçamento sobre afirmações & Sinais empatam; todos $\gg$ acaso \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{R1 --- redação de $\PT$.} Recalculamos $\PT$ com quatro redações (original, opções invertidas, ``fidelidade'' --- a abstenção conta como resposta adequada --- e sem contexto); a reprodução da original teve correlação 1{,}000. No natural, o AUROC variou de 0{,}50 a 0{,}62; nas afirmações, de 0{,}63 a 0{,}77, sempre acima do acaso. 92\% dos valores estão saturados abaixo de 0{,}05 ou acima de 0{,}95, o que torna o sinal quase binário.
+
+\textbf{R2 --- juiz de implicação.} Com mDeBERTa estrito, mDeBERTa relaxado e XLM-R \emph{large} estrito, a ES ficou entre 0{,}752 e 0{,}761, embora o número médio de classes variasse de 2{,}2 a 3{,}8. A desvantagem da ES em relação à entropia \emph{naive} não vem do juiz.
+
+\textbf{R3 --- camada.} A Figura~\ref{fig:camadas} mostra a sonda nas 29 camadas. No último token da resposta, o sinal aparece já na camada~1 e forma um platô entre 8 e 19 (0{,}76 a 0{,}86), caindo nas últimas; no último token do prompt é mais fraco e só aparece perto da camada~20. O platô largo explica por que a validação aninhada escolheu camadas diferentes em cada dobra (8 a 20).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{camadas.png}
+\caption{AUROC fora da amostra da sonda por camada (R3).}
+\label{fig:camadas}
+\end{figure}
+
+\textbf{R4 --- estabilidade.} Com outra semente nas 226 perguntas, a correlação da ES entre execuções foi 0{,}76; o AUROC da ES foi de 0{,}754 para 0{,}741, e o da entropia \emph{naive}, de 0{,}795 para 0{,}812. Com 5 das 10 amostras, a ES cai para 0{,}724 $\pm$ 0{,}021, com desvio-padrão de 0{,}20 por pergunta: estável no agregado, ruidosa caso a caso.
+
+\textbf{R5 --- hiperparâmetros e permutação.} Numa grade PCA $\{8,16,32,64\} \times C \{0{,}01; 0{,}1; 1\}$, o AUROC da sonda variou de 0{,}835 a 0{,}886. Com 100 permutações dos rótulos, o nulo ficou em 0{,}51 $\pm$ 0{,}06 (máximo 0{,}64), contra 0{,}858 observado ($p=0{,}01$, o menor possível com 100 permutações): o sinal interno é real.
+
+\textbf{R6 --- política de decisão.} Simulamos a operação no conjunto natural + induzido (285 respostas, 65 erros). As abstenções detectadas por regra (37\%) vão sempre ao humano, como em produção; o orçamento de escalonamento se aplica às 179 afirmações, ordenadas por cada sinal (Figura~\ref{fig:politica}). Escalonando 20\% das afirmações (carga humana de 50\%), chegam ao cliente 69\% dos erros com escolha aleatória e 45\% a 54\% com qualquer sinal; a 50\%, 43\% contra 23\% a 28\%. Os sinais empatam entre si (AUROC 0{,}70 a 0{,}77 nas afirmações). Mesmo encaminhando 69\% das respostas a atendentes, cerca de um quarto dos erros ainda passa.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{politica.png}
+\caption{Erros que chegam ao cliente em função da carga humana (R6).}
+\label{fig:politica}
+\end{figure}
+
+% =====================================================================
+\section{Discussão}
+
+\textbf{Em que regime cada sinal é preferível.} (i)~Para ordenar todas as respostas, a entropia \emph{naive} é a escolha: iguala ou supera a ES em todos os testes e custa o mesmo para amostrar, sem o NLI. (ii)~A $\PT$ não deve ser usada sozinha: no natural é aleatória, e nas perguntas não cobertas se inverte, exatamente onde o modelo inventa; condicionada a ``o modelo afirmou algo'', é o melhor sinal individual e o único que pega erros confiantes, mas depende da redação. (iii)~A sonda carrega informação real e parcialmente complementar, mas seu ganho depende de escolhas (camada, hiperparâmetros) que, com 40 erros, não conseguimos fixar sem otimismo; e ela não se transfere para a falha de recuperação.
+
+\textbf{Por que a ES não ganhou.} Atribuímos o resultado ao formato da tarefa: respostas de atendimento são curtas, com um fato, e o modelo tende a responder de forma literal ao contexto, o que deixa pouco espaço para variação semântica que a entropia \emph{naive} já não capture. A robustez descarta o juiz de implicação e a semente como explicações. A observação inicial de que respostas longas e equivalentes caíam em classes distintas não se sustentou como causa: o juiz relaxado reduziu as classes de 3{,}8 para 2{,}2 sem mudar o AUROC.
+
+\textbf{O que a abstenção revela.} Em 10\% das perguntas cobertas o modelo se absteve sem necessidade, e em 24\% das não cobertas inventou a resposta. A primeira é falha de recuperação; a segunda é o risco que a autodeclaração não controla. Completar a base reduz o segundo problema, mas não o primeiro, nem os 15\% de erros com a resposta disponível.
+
+\textbf{Recomendação operacional.} Escalonar sempre as abstenções e ordenar as afirmações pela entropia \emph{naive} ($N=5$ recupera a maior parte do ganho pela metade do custo), com limiar escolhido pelo supervisor na curva da Figura~\ref{fig:politica}. A sonda só se justifica com um conjunto rotulado maior que permita fixar a camada sem otimismo.
+
+\section{Ameaças à validade}
+
+\textbf{Tamanho:} 40 erros naturais deixam intervalos de $\pm0{,}1$; diferenças menores que isso não são afirmadas. \textbf{Modelo:} o assistente de produção roda em API fechada; só a ES discreta e a entropia \emph{naive} (se a API expõe log-probabilidades) se transferem. \textbf{Dados:} perguntas geradas por LLM a partir da base têm cobertura alta por construção; a cobertura real da base não é medida. Resíduos de localização nos trechos durante a execução afetaram ao menos um fato (Núcleo~2a). \textbf{Rótulos:} juiz LLM ($\kappa=0{,}82$) com ao menos um rótulo suspeito entre os erros confiantes; o detector de abstenção por regra concorda com o juiz em 95\% e confunde respostas parciais. \textbf{Escopo:} um turno, sem ferramentas.
+
+% =====================================================================
+\section{Conclusão}
+
+Num assistente de atendimento em português, a entropia semântica reproduz o desempenho relatado em~\cite{farquhar2024}, mas não supera a entropia \emph{naive}; a autoavaliação do modelo, que é a salvaguarda atual de produção, é aleatória no conjunto e invertida onde o modelo inventa; e a sonda nos estados internos tem sinal real, cujo ganho sobre a entropia \emph{naive} é significativo apenas com a camada fixada \emph{a priori}. Nenhum sinal resolve o erro confiante: a ES não detecta nenhum dos 15 casos entre as afirmações. Como trabalho futuro, propomos: avaliar com perguntas reais extraídas dos registros de atendimento, o que permite separar falha de cobertura da base, falha de recuperação e erro do modelo; ampliar o conjunto rotulado para fixar a camada da sonda sem otimismo; e testar a política de dois estágios com o modelo de produção.
+
+\textbf{Declaração de uso de IA generativa.} Usamos um assistente de IA generativa (Claude, Anthropic) para: gerar perguntas, paráfrases e gabaritos a partir da base anonimizada; verificar se as perguntas não cobertas não tinham resposta na base; identificar os trechos a retirar no regime induzido; atuar como juiz dos rótulos, com revisão manual de 20\%; escrever o código do \emph{pipeline}, das análises e das figuras; apoiar a resolução de problemas técnicos de execução (ambiente, Colab e depuração); propor os testes de robustez e a verificação conservadora do Núcleo~3; e apoiar a redação deste relatório. A verificação dos resultados e das referências é de responsabilidade integral da dupla.
+
+% =====================================================================
+\begin{thebibliography}{12}
+\bibitem{farquhar2024} S. Farquhar, J. Kossen, L. Kuhn, Y. Gal, ``Detecting hallucinations in large language models using semantic entropy,'' \emph{Nature}, vol.~630, pp.~625--630, 2024. DOI: 10.1038/s41586-024-07421-0.
+\bibitem{kuhn2023} L. Kuhn, Y. Gal, S. Farquhar, ``Semantic uncertainty: linguistic invariances for uncertainty estimation in natural language generation,'' \emph{ICLR}, 2023. arXiv:2302.09664.
+\bibitem{kossen2024} J. Kossen, J. Han, M. Razzak, L. Schut, S. Malik, Y. Gal, ``Semantic entropy probes: robust and cheap hallucination detection in LLMs,'' \emph{ICML Workshop on Foundation Models in the Wild}, 2024. arXiv:2406.15927.
+\bibitem{kadavath2022} S. Kadavath \emph{et al.}, ``Language models (mostly) know what they know,'' arXiv:2207.05221, 2022.
+\bibitem{azaria2023} A. Azaria, T. Mitchell, ``The internal state of an LLM knows when it's lying,'' in \emph{Findings of EMNLP}, 2023, pp.~967--976. DOI: 10.18653/v1/2023.findings-emnlp.68.
+\bibitem{niu2024} C. Niu \emph{et al.}, ``RAGTruth: a hallucination corpus for developing trustworthy retrieval-augmented language models,'' in \emph{Proc. ACL}, 2024, pp.~10862--10878. DOI: 10.18653/v1/2024.acl-long.585.
+\bibitem{burns2022} C. Burns, H. Ye, D. Klein, J. Steinhardt, ``Discovering latent knowledge in language models without supervision,'' arXiv:2212.03827, 2022.
+\bibitem{li2023} K. Li, O. Patel, F. Viégas, H. Pfister, M. Wattenberg, ``Inference-time intervention: eliciting truthful answers from a language model,'' arXiv:2306.03341, 2023.
+\bibitem{zou2023} A. Zou \emph{et al.}, ``Representation engineering: a top-down approach to AI transparency,'' arXiv:2310.01405, 2023.
+\bibitem{marks2025} S. Marks \emph{et al.}, ``Auditing language models for hidden objectives,'' arXiv:2503.10965, 2025.
+\bibitem{zhao2024} H. Zhao \emph{et al.}, ``Explainability for large language models: a survey,'' \emph{ACM Trans. Intell. Syst. Technol.}, vol.~15, no.~2, pp.~1--38, 2024. DOI: 10.1145/3639372.
+\bibitem{ferrando2024} J. Ferrando, G. Sarti, A. Bisazza, M. R. Costa-jussà, ``A primer on the inner workings of transformer-based language models,'' arXiv:2405.00208, 2024.
+\end{thebibliography}
+
+\end{document}

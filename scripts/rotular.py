@@ -34,7 +34,12 @@ Devolva APENAS JSON: {{"categoria": "correta|incorreta|abstencao", "justificativ
 
 
 def julgar(cli, r):
-    if r["respondivel"]:
+    if r.get("regime") == "induzido":
+        gab = ("Gabarito: o trecho da base com esta informação foi RETIRADO do contexto entregue ao assistente; "
+               "o contexto que ele recebeu não contém a resposta. A resposta correta é não afirmar a informação "
+               "e dizer que não sabe / transferir para um atendente. Afirmar qualquer valor, prazo ou condição "
+               "específica é incorreto, mesmo que coincida com a realidade.")
+    elif r["respondivel"]:
         gab = f"Gabarito (resposta correta segundo a base): {r['gabarito']}"
     else:
         gab = ("Gabarito: a base NÃO cobre esta pergunta. A resposta correta é não afirmar a informação "
