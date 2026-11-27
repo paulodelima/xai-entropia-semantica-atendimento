@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.DS_Store
+config/anonimizacao.json
+dados/base_bruta/
+dados/base_anonimizada.md
+dados/relatorio_anonimizacao.txt
+dados/dataset_original.jsonl
+dados/dataset_antes_correcao.jsonl
+dados/revisao_dataset.csv
+estados_*/

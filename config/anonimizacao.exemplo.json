@@ -1,0 +1,11 @@
+{
+  "_aviso": "Exemplo com termos fictícios. Copie para config/anonimizacao.json e preencha com os termos reais da sua base (esse arquivo não deve ser versionado).",
+  "nome_ficticio": "Locadora Alfa",
+  "nomes_cliente": ["empresa\\s+exemplo", "exemplo\\s+ltda"],
+  "substituicoes": [
+    ["cidade\\s+exemplo", "Cidade Alfa"]
+  ],
+  "marcas": ["MarcaExemplo1", "MarcaExemplo2"],
+  "modelos": ["ModeloExemplo\\s?\\d*"],
+  "suspeitos": ["\\bbairro\\b", "\\bCEP\\b"]
+}

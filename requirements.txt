@@ -1,0 +1,7 @@
+anthropic
+numpy
+scipy
+scikit-learn
+matplotlib
+python-docx
+pypdf
